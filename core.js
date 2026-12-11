@@ -1,5 +1,5 @@
 /* Cabpilot V8 — noyau de données (repris de la V7 pour rester compatible avec les comptes existants). */
-const APP_VERSION="8.2.0";
+const APP_VERSION="8.3.0";
 const APP_NAME="Cabpilot";
 const $=s=>document.querySelector(s);
 const D_KEY="slm_data_v2",PIN_KEY="slm_pin",PIN_USER_PREFIX="slm_pin_user_",A_KEY="slm_auth",E_KEY="slm_enc_v1",OLD_KEY="slm_db_v1",T_KEY="slm_try";
