@@ -176,6 +176,45 @@ obj(3,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEnc
 pages.forEach((ops,i)=>{const id=5+i*2,stream=ops.join('\n');obj(id,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${id+1} 0 R >>`);obj(id+1,`<< /Length ${te.encode(stream).length} >>\nstream\n${stream}\nendstream`)});
 const n=5+pages.length*2,xo=len;P(`xref\n0 ${n}\n0000000000 65535 f \n`);for(let i=1;i<n;i++)P(String(offs[i]).padStart(10,'0')+' 00000 n \n');P(`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xo}\n%%EOF\n`);return new Blob(parts,{type:'application/pdf'})}
 
+/* Bon de commande : justificatif de réservation préalable d'une course, à présenter en cas de contrôle (sans prix ni notes). */
+function reservationAt(c){const saved=+c?.reservedAt;if(saved>0)return saved;const m=/^[0-9a-z]{11}$/.test(c?.id||"")?parseInt(c.id.slice(0,8),36):0;return m>1577836800000&&m<=Date.now()+864e5?m:0}
+function orderRef(c){return"BC-"+String(c.date||"").replace(/-/g,"")+"-"+String(c.heure||"").replace(":","")}
+async function buildOrderPdf(c,resAt){
+const s=db.settings||{},k=c.client?cl(c.client):null,COL=hex2(s.pdfColor),WH=[1,1,1],G=[0.13,0.15,0.1],GR=[0.4,0.42,0.36],LT=mixc(COL,WH,0.9),LN=mixc(COL,WH,0.6);
+const ops=[],Y=t=>842-t,rgb=a=>a.map(v=>v.toFixed(3)).join(" ");
+const rect=(x,t,w,h,cc)=>ops.push(`${rgb(cc)} rg ${x} ${Y(t+h)} ${w} ${h} re f`);
+const line=(x1,t1,x2,t2,cc,wd)=>ops.push(`${rgb(cc)} RG ${wd||0.6} w ${x1} ${Y(t1)} m ${x2} ${Y(t2)} l S`);
+const text=(str,x,t,size,cc,bold,align)=>{let xx=x;const w=tw(str,size,bold);if(align==="r")xx-=w;else if(align==="c")xx-=w/2;ops.push(`BT /${bold?"F2":"F1"} ${size} Tf ${rgb(cc)} rg ${xx.toFixed(2)} ${Y(t).toFixed(2)} Td (${pdfStr(str)}) Tj ET`)};
+const when=ms=>{const d=new Date(ms),p2=n=>String(n).padStart(2,"0");return`${p2(d.getDate())}/${p2(d.getMonth()+1)}/${d.getFullYear()} à ${p2(d.getHours())}:${p2(d.getMinutes())}`};
+const day=c.date?new Date(c.date+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}):"";
+const ref=orderRef(c);
+rect(0,0,595,108,COL);
+text(s.nom||"",40,56,20,WH,true);text("Justificatif de réservation préalable · transport de personnes",40,80,9.5,WH,false);
+text("BON DE COMMANDE",555,52,24,WH,true,"r");text("N° "+ref,555,72,11,WH,false,"r");text("Établi le "+fd(today()),555,86,10,WH,false,"r");
+let top=140,t1=top,t2=top;
+text("EXPLOITANT",40,t1,8,GR,true);t1+=16;text(s.nom||"",40,t1,13,G,true);t1+=16;
+[s.adresse,s.siret&&"SIRET : "+s.siret,s.tel&&"Tél. : "+s.tel,s.email,s.numCarte&&"Carte professionnelle / registre VTC : "+s.numCarte,s.plaque&&"Véhicule : "+s.plaque].filter(Boolean).forEach(l=>wrap(l,10,235).forEach(w=>{text(w,40,t1,10,G,false);t1+=13}));
+text("CLIENT",330,t2,8,GR,true);t2+=16;text(k&&k.nom&&k.nom!=="—"?k.nom:"Client non renseigné",330,t2,13,G,true);t2+=16;
+[k&&k.tel?"Tél. : "+k.tel:"Tél. : non renseigné",k&&k.email].filter(Boolean).forEach(l=>wrap(l,10,225).forEach(w=>{text(w,330,t2,10,G,false);t2+=13}));
+top=Math.max(t1,t2)+18;
+rect(40,top,515,46,LT);text("DATE DE LA RÉSERVATION",52,top+17,7.5,GR,true);text(when(resAt),52,top+35,12,G,true);
+text("RÉFÉRENCE",330,top+17,7.5,GR,true);text(ref,330,top+35,12,G,true);
+top+=72;
+text("PRESTATION RÉSERVÉE",40,top,8,GR,true);top+=10;line(40,top,555,top,LN,0.8);
+const rows=[["Date de prise en charge",day.charAt(0).toUpperCase()+day.slice(1)],["Heure de prise en charge",c.heure||"à préciser"],["Lieu de prise en charge",c.depart||"à préciser"],["Destination",c.arrivee||"à préciser"]];
+for(const[label,val]of rows){const lines=wrap(val,11,330,true),h=Math.max(30,lines.length*14+16);text(label,40,top+19,9.5,GR,false);lines.forEach((w,i)=>text(w,210,top+19+i*14,11,G,true));top+=h;line(40,top,555,top,LN,0.6)}
+top+=24;
+wrap("Ce document atteste que la course désignée ci-dessus a été réservée à l'avance auprès de l'exploitant mentionné, avant la prise en charge du client.",9.5,515).forEach(w=>{text(w,40,top,9.5,GR,false);top+=13});
+const footer=[s.nom,s.siret?"SIRET "+s.siret:"",s.email].filter(Boolean).join(" · ")+" · Bon de commande "+ref;
+ops.push(`${rgb(LN)} RG .6 w 40 42 m 555 42 l S`,`BT /F1 ${Math.min(8,510/Math.max(1,tw(footer,1,false)))} Tf ${rgb(GR)} rg 40 26 Td (${pdfStr(footer)}) Tj ET`);
+const te=new TextEncoder(),parts=[],offs=[];let len=0;const P=str=>{const b=te.encode(str);parts.push(b);len+=b.length};
+P('%PDF-1.4\n');const obj=(n,body)=>{offs[n]=len;P(`${n} 0 obj\n${body}\nendobj\n`)};
+obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,'<< /Type /Pages /Kids [5 0 R] /Count 1 >>');
+obj(3,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');obj(4,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+const stream=ops.join('\n');obj(5,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>');obj(6,`<< /Length ${te.encode(stream).length} >>\nstream\n${stream}\nendstream`);
+const xo=len;P(`xref\n0 7\n0000000000 65535 f \n`);for(let i=1;i<7;i++)P(String(offs[i]).padStart(10,'0')+' 00000 n \n');P(`trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xo}\n%%EOF\n`);
+return new Blob(parts,{type:'application/pdf'})}
+
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 const eur=n=>(+n||0).toLocaleString("fr-FR",{style:"currency",currency:"EUR"}).replace(/[\u202f\u00a0]/g," ");
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
